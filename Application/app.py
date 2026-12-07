@@ -301,27 +301,22 @@ elif section == "Predict Student Performance":
             "Predict Performance"
         )
 
-    # Generate Prediction
-    if predict_button:
+# Generate Prediction
+if predict_button:
+    input_df = pd.DataFrame(
+        [input_values],
+        columns=feature_columns
+    )
 
-        input_df = pd.DataFrame(
-            [input_values],
-            columns=feature_columns
-        )
+    if model_choice == "Decision Tree":
+        prediction = decision_tree_model.predict(input_df)[0]
+    else:
+        prediction = logistic_model.predict(input_df)[0]
 
-        if model_choice == "Decision Tree":
-            prediction = decision_tree_model.predict(input_df)[0]
+    st.success(
+        f"Predicted Performance Category: {prediction}"
+    )
 
-        else:
-            prediction = logistic_model.predict(input_df)[0]
-
-        st.success(
-            f"Predicted Performance Category: {prediction}"
-        )
-        st.write("Prediction Input Check:")
-st.write(input_df)
-
-st.write("Model Prediction:", prediction)
 # Footer
 st.divider()
 
