@@ -6,7 +6,14 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
 from pathlib import Path
-import joblib
+
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.impute import SimpleImputer
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.linear_model import LogisticRegression
+
 
 # Project Paths
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -15,11 +22,6 @@ DATA_PATH = BASE_DIR / "Dataset" / "student_performance_cleaned.csv"
 MODEL_PATH = BASE_DIR / "Results" / "Evaluation" / "model_comparison.csv"
 KMEANS_PATH = BASE_DIR / "Results" / "kmeans_cluster_analysis.csv"
 RULES_PATH = BASE_DIR / "Results" / "association_rules.csv"
-
-MODEL_DIR = BASE_DIR / "Results" / "Models"
-
-DECISION_TREE_PATH = MODEL_DIR / "decision_tree_model.pkl"
-LOGISTIC_PATH = MODEL_DIR / "logistic_regression_model.pkl"
 
 MODEL_DATA_PATH = BASE_DIR / "Dataset" / "student_performance_model.csv"
 
@@ -52,15 +54,104 @@ def load_model_data():
 model_data = load_model_data()
 
 
-# Load Saved Machine Learning Models
+# Train Models Without Loading Old Pickle Files
 @st.cache_resource
-def load_models():
-    decision_tree = joblib.load(DECISION_TREE_PATH)
-    logistic = joblib.load(LOGISTIC_PATH)
+def train_models(data):
+
+    X = data.drop(columns=["Performance_Category"])
+    y = data["Performance_Category"]
+
+    numeric_features = X.select_dtypes(
+        include=["number"]
+    ).columns.tolist()
+
+    categorical_features = X.select_dtypes(
+        exclude=["number"]
+    ).columns.tolist()
+
+    # Preprocessing for Decision Tree
+    tree_transformers = []
+
+    if numeric_features:
+        tree_transformers.append(
+            (
+                "numeric",
+                Pipeline([
+                    ("imputer", SimpleImputer(strategy="median"))
+                ]),
+                numeric_features
+            )
+        )
+
+    if categorical_features:
+        tree_transformers.append(
+            (
+                "categorical",
+                Pipeline([
+                    ("imputer", SimpleImputer(strategy="most_frequent")),
+                    ("encoder", OneHotEncoder(handle_unknown="ignore"))
+                ]),
+                categorical_features
+            )
+        )
+
+    tree_preprocessor = ColumnTransformer(
+        transformers=tree_transformers
+    )
+
+    # Preprocessing for Logistic Regression
+    logistic_transformers = []
+
+    if numeric_features:
+        logistic_transformers.append(
+            (
+                "numeric",
+                Pipeline([
+                    ("imputer", SimpleImputer(strategy="median")),
+                    ("scaler", StandardScaler())
+                ]),
+                numeric_features
+            )
+        )
+
+    if categorical_features:
+        logistic_transformers.append(
+            (
+                "categorical",
+                Pipeline([
+                    ("imputer", SimpleImputer(strategy="most_frequent")),
+                    ("encoder", OneHotEncoder(handle_unknown="ignore"))
+                ]),
+                categorical_features
+            )
+        )
+
+    logistic_preprocessor = ColumnTransformer(
+        transformers=logistic_transformers
+    )
+
+    # Decision Tree Pipeline
+    decision_tree = Pipeline([
+        ("preprocessor", tree_preprocessor),
+        ("classifier", DecisionTreeClassifier(random_state=42))
+    ])
+
+    # Logistic Regression Pipeline
+    logistic = Pipeline([
+        ("preprocessor", logistic_preprocessor),
+        ("classifier", LogisticRegression(
+            max_iter=1000,
+            random_state=42
+        ))
+    ])
+
+    decision_tree.fit(X, y)
+    logistic.fit(X, y)
+
     return decision_tree, logistic
 
 
-decision_tree_model, logistic_model = load_models()
+decision_tree_model, logistic_model = train_models(model_data)
 
 
 # Dashboard Title
@@ -224,11 +315,15 @@ elif section == "Machine Learning Results":
 
         st.subheader("Model Performance Metrics")
 
-        metric_data = results.set_index("Model")[
+        metric_columns = [
+            col for col in
             ["Accuracy", "Precision", "Recall", "F1_Score"]
+            if col in results.columns
         ]
 
-        st.bar_chart(metric_data)
+        if metric_columns:
+            metric_data = results.set_index("Model")[metric_columns]
+            st.bar_chart(metric_data)
 
     else:
         st.warning("Model comparison file was not found.")
@@ -309,14 +404,12 @@ elif section == "Predict Student Performance":
         "to predict the academic performance category."
     )
 
-    # Get all input features
     feature_columns = model_data.drop(
         columns=["Performance_Category"]
     ).columns
 
     input_values = {}
 
-    # Student Input Form
     with st.form("student_prediction_form"):
 
         columns = st.columns(2)
@@ -329,16 +422,16 @@ elif section == "Predict Student Performance":
 
                 if pd.api.types.is_numeric_dtype(series):
 
-                    minimum = int(series.min())
-                    maximum = int(series.max())
-                    default = int(round(series.median()))
+                    minimum = float(series.min())
+                    maximum = float(series.max())
+                    default = float(series.median())
 
                     input_values[column] = st.number_input(
                         column,
                         min_value=minimum,
                         max_value=maximum,
                         value=default,
-                        step=1
+                        step=1.0
                     )
 
                 else:
@@ -361,8 +454,6 @@ elif section == "Predict Student Performance":
             "Predict Performance"
         )
 
-    # Generate Prediction
-    # IMPORTANT: This block stays inside the prediction section.
     if predict_button:
 
         input_df = pd.DataFrame(
@@ -371,11 +462,8 @@ elif section == "Predict Student Performance":
         )
 
         if model_choice == "Decision Tree":
-
             prediction = decision_tree_model.predict(input_df)[0]
-
         else:
-
             prediction = logistic_model.predict(input_df)[0]
 
         st.success(
